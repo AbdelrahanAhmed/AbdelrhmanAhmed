@@ -1250,15 +1250,23 @@ function catModels(c,modelId){
   $('#vlist').innerHTML=ms.map(m=>`<button aria-pressed="${m.id===id}" data-m="${m.id}"><img src="${src(m.poster)}" alt="" loading="lazy"><span><b>${m.name}</b><small>${m.meta.split(' · ')[0]} · ${(m.size/1048576*.75).toFixed(1)} MB</small></span></button>`).join('');
   pending3=id;if(seen3)loadModel(id);else{$('#vname').textContent=MODELS.find(m=>m.id===id).name;$('#vmeta').textContent=MODELS.find(m=>m.id===id).meta}
 }
+let envOk=true;
 function init3(){
   if(typeof THREE==='undefined'||!THREE.GLTFLoader||!THREE.OrbitControls)return null;
   const renderer=new THREE.WebGLRenderer({canvas:cv,antialias:true,alpha:true});
   renderer.setPixelRatio(Math.min(devicePixelRatio,2));
-  renderer.outputEncoding=THREE.sRGBEncoding;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;renderer.physicallyCorrectLights=true;
+  renderer.outputEncoding=THREE.sRGBEncoding;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.25;renderer.physicallyCorrectLights=true;
   const scene=new THREE.Scene();
   const pm=new THREE.PMREMGenerator(renderer);
   scene.environment=pm.fromScene(new THREE.RoomEnvironment(),.04).texture;
+  // real lights too, so the model never depends on the reflection map alone
+  scene.add(new THREE.HemisphereLight(0xfff4e6,0x2a2018,1));
+  // some graphics cards return a black reflection map: test it once on a small gold sphere
+  try{const ts=new THREE.Scene();ts.environment=scene.environment;ts.add(new THREE.Mesh(new THREE.SphereGeometry(1,16,8),new THREE.MeshStandardMaterial({color:0xffb751,metalness:1,roughness:.2})));
+    const tc=new THREE.PerspectiveCamera(40,1,.1,10);tc.position.z=3;const rt=new THREE.WebGLRenderTarget(8,8);renderer.setRenderTarget(rt);renderer.render(ts,tc);
+    const px=new Uint8Array(4);renderer.readRenderTargetPixels(rt,4,4,1,1,px);renderer.setRenderTarget(null);rt.dispose();envOk=Math.max(px[0],px[1],px[2])>6}catch(e){envOk=false}
   const cam=new THREE.PerspectiveCamera(30,1,.01,1000);
+  const key=new THREE.DirectionalLight(0xffffff,2.6),rim=new THREE.DirectionalLight(0xffe2c0,1.4);key.position.set(2,3,2.5);rim.position.set(-2.5,1.5,-2);cam.add(key,rim);scene.add(cam);
   const ctl=new THREE.OrbitControls(cam,cv);
   ctl.enableDamping=true;ctl.dampingFactor=.08;ctl.enablePan=false;ctl.autoRotate=true;ctl.autoRotateSpeed=1.5;
   const sc=document.createElement('canvas');sc.width=sc.height=128;
@@ -1295,7 +1303,11 @@ async function getModel(m){
   else txt=await res.text();
   const bin=atob(JSON.parse(txt).glb),buf=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)buf[i]=bin.charCodeAt(i);
   const gltf=await new Promise((ok,no)=>R3.loader.parse(buf.buffer,'',ok,no));
-  gltf.scene.traverse(o=>{const mat=o.material;if(!mat||!(mat.transmission>0))return;
+  gltf.scene.traverse(o=>{const mat=o.material;if(!mat)return;
+    if(mat.envMapIntensity!==undefined)mat.envMapIntensity=1.6;
+    // without a working reflection map, pure metal renders black: make it partly diffuse so the lights show its colour
+    if(!envOk&&mat.metalness>.5){mat.metalness=.7;mat.roughness=Math.max(mat.roughness,.4);mat.needsUpdate=true}
+    if(!(mat.transmission>0))return;
     mat.transmission=0;mat.transparent=true;mat.opacity=.6;mat.roughness=Math.min(mat.roughness,.08);mat.envMapIntensity=1.4;mat.needsUpdate=true});
   cache3.set(m.id,gltf.scene);return gltf.scene;
 }
@@ -1313,7 +1325,7 @@ async function loadModel(id){
 }
 $('#vlist').addEventListener('click',e=>{const b=e.target.closest('button');if(b)loadModel(b.dataset.m)});
 $('#vspin').onclick=()=>{if(!R3)return;R3.ctl.autoRotate=!R3.ctl.autoRotate;$('#vspin').setAttribute('aria-pressed',R3.ctl.autoRotate)};
-$('#vlight').onclick=()=>{const night=stage.classList.toggle('night');if(R3)R3.renderer.toneMappingExposure=night?.7:1.05;$('#vlight').setAttribute('aria-pressed',night)};
+$('#vlight').onclick=()=>{const night=stage.classList.toggle('night');if(R3)R3.renderer.toneMappingExposure=night?.85:1.25;$('#vlight').setAttribute('aria-pressed',night)};
 $('#vreset').onclick=()=>{if(R3)R3.setOrbit(curOrbit)};
 if(R3&&reduce){R3.ctl.autoRotate=false;$('#vspin').setAttribute('aria-pressed',false)}
 const ioStart=new IntersectionObserver(es=>{if(es[0].isIntersecting){ioStart.disconnect();seen3=true;loadModel(pending3)}},{rootMargin:'300px'});
